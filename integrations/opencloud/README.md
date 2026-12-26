@@ -18,31 +18,34 @@ through the bridge in `../../src/host.rs`:
 | `officecraft:failed { error }` | app → page | No WebGPU/WebGL2 etc. |
 
 The bridge only answers a parent on the **same origin**, so the OfficeCraft build must be served
-from the OpenCloud host itself (on the NAS, Caddy serves `/opt/stacks/caddy/data/craft` at
+from the OpenCloud host itself (a web server there serves the craft builds at
 `https://drive.lefthanddev.com/craft/`).
 
 ## Build and deploy
 
-The NAS runs OpenCloud **9.1.1**. Build the extension with the pinned ESM / Module
-Federation toolchain in this directory. The manifest entrypoint should be a
-`js/remoteEntry-*.mjs` file.
+The server runs OpenCloud **9**, whose web UI loads extensions as ESM / Module Federation
+bundles. Build the extension with the pinned toolchain in this directory; the manifest
+entrypoint should be a `js/remoteEntry-*.mjs` file.
 
 ```sh
 cd integrations/opencloud
 npm install
 npm run build
+# OPENCLOUD_HOST, OPENCLOUD_DATA and OPENCLOUD_STACK are your own server's ssh name and paths
+rsync -a --delete dist/ "$OPENCLOUD_HOST:$OPENCLOUD_DATA/web/assets/apps/officecraft/"
+ssh "$OPENCLOUD_HOST" "cd $OPENCLOUD_STACK && docker compose restart"
 ```
 
-Deploy the complete `dist/` directory to
-`/media/tank/AppData/opencloud/data/web/assets/apps/officecraft/` on the NAS.
-Verify that `/config.json` advertises the new remote entrypoint and that the extension
-opens an Office file from the drive.
+Deploy the complete `dist/` directory, then check that `/config.json` advertises the new remote
+entrypoint and that the extension opens an Office file from the drive.
+
+Build and deploy the OfficeCraft web app separately:
 
 Build and deploy the OfficeCraft web app separately:
 
 ```sh
 CRAFT_FONTS_DIR=~/craft-fonts trunk build --release
-rsync -a --delete dist/web/ minisforum:/opt/stacks/caddy/data/craft/officecraft/
+rsync -a --delete dist/web/ "$OPENCLOUD_HOST:$CRAFT_WEB_ROOT/officecraft/"   # the folder served at /craft/
 ```
 
 `src/manifest.json`'s `config.url` (default `/craft/officecraft/`) can be overridden per server in
