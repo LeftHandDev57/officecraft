@@ -23,28 +23,25 @@ from the OpenCloud host itself (a web server there serves the craft builds at
 
 ## Build and deploy
 
-The server runs OpenCloud **4.0.8**, whose web UI still loads extensions as **AMD** modules through
-`require.js`. Current web-extensions `main` builds ESM / Module Federation bundles that only load on
-OpenCloud 6+ ("cannot create application, Cannot read properties of undefined (reading 'appInfo')").
-So build from the last AMD commit of
-[opencloud-eu/web-extensions](https://github.com/opencloud-eu/web-extensions), `7e795507`
-(extension-sdk 6, pnpm 10.33.0):
+The server runs OpenCloud **9**, whose web UI loads extensions as ESM / Module Federation
+bundles. Build the extension with the pinned toolchain in this directory; the manifest
+entrypoint should be a `js/remoteEntry-*.mjs` file.
 
 ```sh
-git clone https://github.com/opencloud-eu/web-extensions ~/src/web-extensions
-git -C ~/src/web-extensions worktree add ~/src/web-extensions-amd 7e795507
-cp -r integrations/opencloud ~/src/web-extensions-amd/packages/web-app-officecraft
-cd ~/src/web-extensions-amd && npx pnpm@10.33.0 install
-cd packages/web-app-officecraft && npx pnpm@10.33.0 build      # dist/js/officecraft-*.js starts with define(
+cd integrations/opencloud
+npm install
+npm run build
 # OPENCLOUD_HOST, OPENCLOUD_DATA and OPENCLOUD_STACK are your own server's ssh name and paths
 rsync -a --delete dist/ "$OPENCLOUD_HOST:$OPENCLOUD_DATA/web/assets/apps/officecraft/"
 ssh "$OPENCLOUD_HOST" "cd $OPENCLOUD_STACK && docker compose restart"
 ```
 
-After an OpenCloud upgrade to 6 or later, build from web-extensions `main` instead (bump the
-`^6.0.0` deps in package.json to the matching major).
+Deploy the complete `dist/` directory, then check that `/config.json` advertises the new remote
+entrypoint and that the extension opens an Office file from the drive.
 
-and the OfficeCraft web build itself:
+Build and deploy the OfficeCraft web app separately:
+
+Build and deploy the OfficeCraft web app separately:
 
 ```sh
 CRAFT_FONTS_DIR=~/craft-fonts trunk build --release
