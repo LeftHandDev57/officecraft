@@ -1,5 +1,16 @@
 <template>
   <div class="officecraft-app">
+    <div v-if="writes.size" class="copy-status" role="status">
+      <div v-for="[name, write] in writes" :key="name">
+        <template v-if="write.failed">
+          {{ $gettext('Could not save %{name}. Retry before leaving.', { name }) }}
+          <button type="button" :disabled="isReadOnly" @click="saveCopy(name, write.bytes)">
+            {{ $gettext('Retry') }}
+          </button>
+        </template>
+        <template v-else>{{ $gettext('Saving %{name}…', { name }) }}</template>
+      </div>
+    </div>
     <iframe
       ref="frame"
       class="officecraft-frame"
@@ -19,10 +30,12 @@
 //                      Save As) is written next to it in the same folder
 //   officecraft:dirty  { dirty } -> guards leaving the page
 //   officecraft:failed { error } -> shown as an error message
-import { computed, nextTick, onBeforeUnmount, onMounted, PropType, ref, unref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, PropType, ref, shallowReactive, unref } from 'vue'
 import { Resource, SpaceResource } from '@opencloud-eu/web-client'
 import { AppConfigObject, useClientService, useMessages } from '@opencloud-eu/web-pkg'
 import { useGettext } from 'vue3-gettext'
+import { createCopyWriter } from './copies'
+import { useCopyGuard } from './copyGuard'
 
 const props = defineProps({
   resource: { type: Object as PropType<Resource>, required: true },
@@ -30,7 +43,7 @@ const props = defineProps({
   applicationConfig: {
     type: Object as PropType<AppConfigObject>,
     required: true,
-    default: (): AppConfigObject => undefined
+    default: (): AppConfigObject => ({})
   },
   currentContent: { type: [ArrayBuffer, String] as PropType<ArrayBuffer | string>, required: true },
   isReadOnly: { type: Boolean, required: true },
@@ -45,7 +58,7 @@ const clientService = useClientService()
 const frame = ref<HTMLIFrameElement>()
 const editorDirty = ref(false)
 // A file created empty from the "New" menu: OfficeCraft names a new document itself, so its first
-// save with the same extension belongs to this file whatever name it carries.
+// ordinary save with the same extension can carry a generated name.
 const createdEmpty = ref(false)
 
 const src = computed(() => {
@@ -55,7 +68,8 @@ const src = computed(() => {
   return url.pathname + url.search
 })
 
-const ext = (name: string) => (name.includes('.') ? name.split('.').pop().toLowerCase() : '')
+const fileName = computed(() => props.resource.name || props.resource.path.split('/').pop() || '')
+const ext = (name: string) => (name.includes('.') ? name.slice(name.lastIndexOf('.') + 1).toLowerCase() : '')
 
 function toBytes(content: ArrayBuffer | string): ArrayBuffer {
   if (content instanceof ArrayBuffer) return content
@@ -71,50 +85,59 @@ function sendFile() {
   const bytes = toBytes(props.currentContent)
   createdEmpty.value = bytes.byteLength === 0
   // Structured clone copies the buffer; AppWrapper keeps its own as the saved state.
-  post({ type: 'officecraft:open', name: props.resource.name, bytes })
+  post({ type: 'officecraft:open', name: fileName.value, bytes })
 }
 
-// A copy never replaces a file that is already there (a .odt, .rtf or .xlsm saves as a .docx or
-// .xlsx copy, which may exist): it takes "name (2).ext", and keeps writing to that one for the rest
-// of the session, so saving again updates the copy instead of making another.
-const copyNames = new Map<string, string>()
-
-async function exists(path: string): Promise<boolean> {
-  try {
-    await clientService.webdav.getFileInfo(props.space, { path } as Resource)
-    return true
-  } catch (e) {
-    const err = e as { statusCode?: number; response?: { status?: number } }
-    if (err?.statusCode === 404 || err?.response?.status === 404) return false
-    throw e
-  }
-}
+// The bridge reports an editor save as soon as it hands us the bytes. Keep the
+// latest snapshot per name until WebDAV confirms it, independently of editorDirty.
+const writeCopy = createCopyWriter(clientService.webdav)
+const writes = shallowReactive(new Map<string, { bytes: ArrayBuffer; failed: boolean }>())
 
 async function saveCopy(name: string, bytes: ArrayBuffer) {
-  const folder = props.resource.path.split('/').slice(0, -1).join('/')
-  let chosen = copyNames.get(name)
-  if (!chosen) {
-    const dot = name.lastIndexOf('.')
-    const stem = dot > 0 ? name.slice(0, dot) : name
-    const suffix = dot > 0 ? name.slice(dot) : ''
-    chosen = name
-    for (let i = 2; await exists(`${folder}/${chosen}`); i++) chosen = `${stem} (${i})${suffix}`
-    copyNames.set(name, chosen)
+  const previous = writes.get(name)
+  writes.set(name, { bytes, failed: false })
+  if (previous && !previous.failed) return // The active writer will pick up the newer snapshot.
+
+  for (let write = writes.get(name); write; write = writes.get(name)) {
+    try {
+      if (props.isReadOnly) throw new Error($gettext('This file is read-only'))
+      const chosen = await writeCopy(props.space, props.resource.path, name, write.bytes)
+      if (writes.get(name) !== write) continue
+      writes.delete(name)
+      showMessage({ title: $gettext('Saved %{name} next to %{file}', { name: chosen, file: fileName.value }) })
+    } catch (error) {
+      if (writes.get(name) !== write) continue
+      writes.set(name, { ...write, failed: true })
+      showErrorMessage({ title: $gettext('Could not save %{name}', { name }), errors: [error as Error] })
+      return
+    }
   }
-  await clientService.webdav.putFileContents(props.space, { path: `${folder}/${chosen}`, content: bytes })
-  showMessage({ title: $gettext('Saved %{name} next to %{file}', { name: chosen, file: props.resource.name }) })
 }
 
-async function onSave(name: string, bytes: ArrayBuffer) {
+useCopyGuard(() => !writes.size || window.confirm($gettext(
+  'Leaving now may lose changes to %{names}. Cancel to wait or retry. Leave anyway?',
+  { names: [...writes.keys()].join(', ') }
+)))
+
+async function onSave(name: string, bytes: ArrayBuffer, saveAs: boolean) {
   if (props.isReadOnly) {
     showErrorMessage({ title: $gettext('This file is read-only'), errors: [] })
     return
   }
-  const own = props.resource.name
-  const sameFile = name === own || (unref(createdEmpty) && ext(name) === ext(own))
+  const own = fileName.value
+  // AppWrapper already knows the original resource. Only a new name goes
+  // through the SDK's URL joiner, which falls back to the root on a line break.
+  if (name !== own && (typeof name !== 'string' || !name.trim() || name === '.' || name === '..' ||
+      /[/\\\x00-\x1f\x7f\u2028\u2029]/.test(name))) {
+    showErrorMessage({ title: $gettext('Choose a filename without a folder path or control characters'), errors: [] })
+    return
+  }
+  const firstSave = unref(createdEmpty) && ext(name) === ext(own)
+  // After Save As, subsequent ordinary saves of that name belong to the copy.
+  if (firstSave) createdEmpty.value = false
+  const sameFile = name === own || (firstSave && !saveAs)
   try {
     if (sameFile) {
-      createdEmpty.value = false
       emit('update:currentContent', bytes)
       await nextTick()
       emit('save')
@@ -136,7 +159,7 @@ async function onMessage(event: MessageEvent) {
       sendFile()
       break
     case 'officecraft:save':
-      await onSave(String(m.name || props.resource.name), m.bytes as ArrayBuffer)
+      await onSave(m.name ?? (m.saveAs ? '' : fileName.value), m.bytes as ArrayBuffer, m.saveAs === true)
       break
     case 'officecraft:dirty':
       editorDirty.value = !!m.dirty
@@ -148,7 +171,7 @@ async function onMessage(event: MessageEvent) {
 }
 
 function guardUnload(e: BeforeUnloadEvent) {
-  if (unref(editorDirty)) {
+  if (unref(editorDirty) || writes.size) {
     e.preventDefault()
     e.returnValue = ''
   }
@@ -194,9 +217,20 @@ onBeforeUnmount(() => {
   width: 100%;
   height: 100%;
   display: flex;
+  flex-direction: column;
+}
+.copy-status {
+  padding: 0.5rem 1rem;
+  overflow-wrap: anywhere;
+}
+.copy-status button {
+  margin-inline-start: 0.5rem;
+  text-decoration: underline;
+  cursor: pointer;
 }
 .officecraft-frame {
   flex: 1;
+  min-height: 0;
   width: 100%;
   height: 100%;
   border: 0;
