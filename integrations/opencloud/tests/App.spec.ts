@@ -279,13 +279,15 @@ test('a blank document can explicitly Save As a sibling and keep saving that cop
   })
 })
 
-test('a save name cannot traverse folders or select an empty path', async () => {
+test('invalid save names never reach WebDAV or AppWrapper', async () => {
   const { save, events, settled } = await editor({ empty: true })
-  for (const name of ['../file.docx', 'folder/file.pdf', 'folder\\file.pdf', '.', '..', '', 'a\0b']) {
-    save(name, 1)
-  }
+  const invalid = [
+    '../file.docx', 'folder/file.pdf', 'folder\\file.pdf', '.', '..', '', 'a\0b',
+    'bad\nname.docx', 'bad\rname.docx', 'bad\u2028name.docx', 'bad\u2029name.docx'
+  ]
+  for (const name of invalid) save(name, 1)
   await settled()
-  expect(messages.showErrorMessage).toHaveBeenCalledTimes(7)
+  expect(messages.showErrorMessage).toHaveBeenCalledTimes(invalid.length)
   expect(webdav.getFileInfo).not.toHaveBeenCalled()
   expect(webdav.putFileContents).not.toHaveBeenCalled()
   expect(events).toEqual([])

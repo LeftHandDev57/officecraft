@@ -124,8 +124,10 @@ async function onSave(name: string, bytes: ArrayBuffer, saveAs: boolean) {
     showErrorMessage({ title: $gettext('This file is read-only'), errors: [] })
     return
   }
-  if (typeof name !== 'string' || !name.trim() || name === '.' || name === '..' || /[/\\\0]/.test(name)) {
-    showErrorMessage({ title: $gettext('Choose a filename without a folder path'), errors: [] })
+  // The SDK's URL joiner falls back to the DAV root on a line break.
+  if (typeof name !== 'string' || !name.trim() || name === '.' || name === '..' ||
+      /[/\\\x00-\x1f\x7f\u2028\u2029]/.test(name)) {
+    showErrorMessage({ title: $gettext('Choose a filename without a folder path or control characters'), errors: [] })
     return
   }
   const own = fileName.value
