@@ -6,6 +6,7 @@ import {
 } from '@opencloud-eu/web-pkg'
 import translations from '../l10n/translations.json'
 import App from './App.vue'
+import { guardCopyWrites } from './copyGuard'
 import { useGettext } from 'vue3-gettext'
 
 const applicationId = 'officecraft'
@@ -25,13 +26,13 @@ export default defineWebApplication({
       {
         name: 'officecraft',
         path: '/:driveAliasAndItem(.*)?',
-        component: AppWrapperRoute(App, {
+        component: guardCopyWrites(AppWrapperRoute(App, {
           applicationId,
           // Office files are binary: hand the editor an ArrayBuffer, not text.
           fileContentOptions: { responseType: 'arraybuffer' },
           // OfficeCraft saves when the user presses Save; nothing to autosave in between.
           disableAutoSave: true
-        }),
+        })),
         meta: {
           authContext: 'hybrid',
           patchCleanPath: true
