@@ -39,11 +39,11 @@ beforeEach(() => {
 })
 afterEach(() => vi.unstubAllGlobals())
 
-async function editor({ empty = false, readOnly = false } = {}) {
+async function editor({ empty = false, readOnly = false, original = 'Draft.docx' } = {}) {
   const events: unknown[] = []
   const wrapper = guardCopyWrites({
     render: () => h(App, {
-      resource: { id: 'file', name: 'Draft.docx', path: '/folder/Draft.docx' },
+      resource: { id: 'file', name: original, path: '/folder/' + original },
       space: { id: 'test' } as SpaceResource,
       applicationConfig: {},
       currentContent: empty ? new ArrayBuffer(0) : bytes(0),
@@ -277,6 +277,16 @@ test('a blank document can explicitly Save As a sibling and keep saving that cop
   expect(webdav.putFileContents.mock.lastCall![1]).toEqual({
     path: '/folder/Proposal.docx', content: bytes(2), previousEntityTag: '"v1"'
   })
+})
+
+test('an exact original name stays with AppWrapper even if unsuitable for a new DAV path', async () => {
+  const original = 'Line\nbreak.docx'
+  const { save, events } = await editor({ original })
+  save(original, 1, false)
+  await nextTick()
+  expect(events).toEqual([bytes(1), 'save'])
+  expect(webdav.getFileInfo).not.toHaveBeenCalled()
+  expect(webdav.putFileContents).not.toHaveBeenCalled()
 })
 
 test('invalid save names never reach WebDAV or AppWrapper', async () => {

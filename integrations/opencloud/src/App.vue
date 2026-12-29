@@ -124,13 +124,14 @@ async function onSave(name: string, bytes: ArrayBuffer, saveAs: boolean) {
     showErrorMessage({ title: $gettext('This file is read-only'), errors: [] })
     return
   }
-  // The SDK's URL joiner falls back to the DAV root on a line break.
-  if (typeof name !== 'string' || !name.trim() || name === '.' || name === '..' ||
-      /[/\\\x00-\x1f\x7f\u2028\u2029]/.test(name)) {
+  const own = fileName.value
+  // AppWrapper already knows the original resource. Only a new name goes
+  // through the SDK's URL joiner, which falls back to the root on a line break.
+  if (name !== own && (typeof name !== 'string' || !name.trim() || name === '.' || name === '..' ||
+      /[/\\\x00-\x1f\x7f\u2028\u2029]/.test(name))) {
     showErrorMessage({ title: $gettext('Choose a filename without a folder path or control characters'), errors: [] })
     return
   }
-  const own = fileName.value
   const firstSave = unref(createdEmpty) && ext(name) === ext(own)
   // After Save As, subsequent ordinary saves of that name belong to the copy.
   if (firstSave) createdEmpty.value = false
