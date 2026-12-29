@@ -58,7 +58,7 @@ const clientService = useClientService()
 const frame = ref<HTMLIFrameElement>()
 const editorDirty = ref(false)
 // A file created empty from the "New" menu: OfficeCraft names a new document itself, so its first
-// save with the same extension belongs to this file whatever name it carries.
+// ordinary save with the same extension can carry a generated name.
 const createdEmpty = ref(false)
 
 const src = computed(() => {
@@ -119,16 +119,22 @@ useCopyGuard(() => !writes.size || window.confirm($gettext(
   { names: [...writes.keys()].join(', ') }
 )))
 
-async function onSave(name: string, bytes: ArrayBuffer) {
+async function onSave(name: string, bytes: ArrayBuffer, saveAs: boolean) {
   if (props.isReadOnly) {
     showErrorMessage({ title: $gettext('This file is read-only'), errors: [] })
     return
   }
+  if (typeof name !== 'string' || !name.trim() || name === '.' || name === '..' || /[/\\\0]/.test(name)) {
+    showErrorMessage({ title: $gettext('Choose a filename without a folder path'), errors: [] })
+    return
+  }
   const own = fileName.value
-  const sameFile = name === own || (unref(createdEmpty) && ext(name) === ext(own))
+  const firstSave = unref(createdEmpty) && ext(name) === ext(own)
+  // After Save As, subsequent ordinary saves of that name belong to the copy.
+  if (firstSave) createdEmpty.value = false
+  const sameFile = name === own || (firstSave && !saveAs)
   try {
     if (sameFile) {
-      createdEmpty.value = false
       emit('update:currentContent', bytes)
       await nextTick()
       emit('save')
@@ -150,7 +156,7 @@ async function onMessage(event: MessageEvent) {
       sendFile()
       break
     case 'officecraft:save':
-      await onSave(String(m.name || fileName.value), m.bytes as ArrayBuffer)
+      await onSave(m.name ?? (m.saveAs ? '' : fileName.value), m.bytes as ArrayBuffer, m.saveAs === true)
       break
     case 'officecraft:dirty':
       editorDirty.value = !!m.dirty
